@@ -81,14 +81,14 @@ export type Database = {
                   ]
                 },"profiles": {
                   Row: {
-                    "company_id": number | null,"created_at": string,"email": string,"id": string,"is_active": boolean,"is_client_admin": boolean,"name": string,"role": Database["public"]['Enums']["user_role"],"updated_at": string
+                    "company_id": number | null,"completed_tours": NonNullable<Json>,"created_at": string,"email": string,"font_size": string,"id": string,"is_active": boolean,"is_client_admin": boolean,"muted_emails": (string)[],"name": string,"role": Database["public"]['Enums']["user_role"],"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "company_id"?: number | null,"created_at"?: string,"email": string,"id": string,"is_active"?: boolean,"is_client_admin"?: boolean,"name": string,"role"?: Database["public"]['Enums']["user_role"],"updated_at"?: string
+                    "company_id"?: number | null,"completed_tours"?: NonNullable<Json>,"created_at"?: string,"email": string,"font_size"?: string,"id": string,"is_active"?: boolean,"is_client_admin"?: boolean,"muted_emails"?: (string)[],"name": string,"role"?: Database["public"]['Enums']["user_role"],"updated_at"?: string
                   }
                   Update: {
-                    "company_id"?: number | null,"created_at"?: string,"email"?: string,"id"?: string,"is_active"?: boolean,"is_client_admin"?: boolean,"name"?: string,"role"?: Database["public"]['Enums']["user_role"],"updated_at"?: string
+                    "company_id"?: number | null,"completed_tours"?: NonNullable<Json>,"created_at"?: string,"email"?: string,"font_size"?: string,"id"?: string,"is_active"?: boolean,"is_client_admin"?: boolean,"muted_emails"?: (string)[],"name"?: string,"role"?: Database["public"]['Enums']["user_role"],"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -116,6 +116,26 @@ isOneToOne: false
       columns: ["company_id"]
 isOneToOne: false
       referencedRelation: "companies"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"saved_views": {
+                  Row: {
+                    "created_at": string,"filters": NonNullable<Json>,"id": number,"name": string,"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"filters": NonNullable<Json>,"id"?: never,"name": string,"user_id"?: string
+                  }
+                  Update: {
+                    "created_at"?: string,"filters"?: NonNullable<Json>,"id"?: never,"name"?: string,"user_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "saved_views_user_id_fkey"
+      columns: ["user_id"]
+isOneToOne: false
+      referencedRelation: "profiles"
       referencedColumns: ["id"]
     }
                   ]
@@ -237,6 +257,58 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"ticket_entry_views": {
+                  Row: {
+                    "entry_id": number,"entry_type": string,"id": number,"seen_at": string,"ticket_id": number,"ticket_status": Database["public"]['Enums']["ticket_status"],"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "entry_id": number,"entry_type": string,"id"?: never,"seen_at"?: string,"ticket_id": number,"ticket_status": Database["public"]['Enums']["ticket_status"],"user_id": string
+                  }
+                  Update: {
+                    "entry_id"?: number,"entry_type"?: string,"id"?: never,"seen_at"?: string,"ticket_id"?: number,"ticket_status"?: Database["public"]['Enums']["ticket_status"],"user_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "ticket_entry_views_ticket_id_fkey"
+      columns: ["ticket_id"]
+isOneToOne: false
+      referencedRelation: "tickets"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "ticket_entry_views_user_id_fkey"
+      columns: ["user_id"]
+isOneToOne: false
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"ticket_work_log_reads": {
+                  Row: {
+                    "last_read_at": string,"ticket_id": number,"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "last_read_at"?: string,"ticket_id": number,"user_id": string
+                  }
+                  Update: {
+                    "last_read_at"?: string,"ticket_id"?: number,"user_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "ticket_work_log_reads_ticket_id_fkey"
+      columns: ["ticket_id"]
+isOneToOne: false
+      referencedRelation: "tickets"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "ticket_work_log_reads_user_id_fkey"
+      columns: ["user_id"]
+isOneToOne: false
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"ticket_work_logs": {
                   Row: {
                     "body": string,"created_at": string,"id": number,"ticket_id": number,"user_id": string
@@ -265,14 +337,14 @@ isOneToOne: false
                   ]
                 },"tickets": {
                   Row: {
-                    "assignee_id": string | null,"at_risk_notified_at": string | null,"category": Database["public"]['Enums']["ticket_category"],"client_reminded_at": string | null,"client_reminded_status": Database["public"]['Enums']["ticket_status"] | null,"closed_at": string | null,"company_id": number,"created_at": string,"description": string,"environment": Database["public"]['Enums']["ticket_environment"],"first_responded_at": string | null,"id": number,"last_attachment_sequence": number,"paused_at": string | null,"paused_business_minutes": number,"paused_minutes": number,"priority": Database["public"]['Enums']["ticket_priority"],"project_id": number,"reference": string,"reporter_id": string,"resolution_breached_at": string | null,"resolution_due_at": string,"resolved_at": string | null,"response_breached_at": string | null,"response_due_at": string,"status": Database["public"]['Enums']["ticket_status"],"steps_to_reproduce": string | null,"title": string,"updated_at": string,"resolution_progress": number | null,"sla_state": string | null
+                    "assignee_id": string | null,"at_risk_notified_at": string | null,"category": Database["public"]['Enums']["ticket_category"],"client_reminded_at": string | null,"client_reminded_status": Database["public"]['Enums']["ticket_status"] | null,"closed_at": string | null,"company_id": number,"created_at": string,"description": string,"environment": Database["public"]['Enums']["ticket_environment"],"first_responded_at": string | null,"id": number,"last_attachment_sequence": number,"merged_into_id": number | null,"paused_at": string | null,"paused_business_minutes": number,"paused_minutes": number,"priority": Database["public"]['Enums']["ticket_priority"],"project_id": number,"reference": string,"reporter_id": string,"resolution_breached_at": string | null,"resolution_due_at": string,"resolution_type": Database["public"]['Enums']["ticket_resolution_type"] | null,"resolved_at": string | null,"response_breached_at": string | null,"response_due_at": string,"status": Database["public"]['Enums']["ticket_status"],"steps_to_reproduce": string | null,"title": string,"updated_at": string,"resolution_progress": number | null,"sla_state": string | null
                   }
                   ComputedFields: "resolution_progress" | "sla_state"
                   Insert: {
-                    "assignee_id"?: string | null,"at_risk_notified_at"?: string | null,"category"?: Database["public"]['Enums']["ticket_category"],"client_reminded_at"?: string | null,"client_reminded_status"?: Database["public"]['Enums']["ticket_status"] | null,"closed_at"?: string | null,"company_id": number,"created_at"?: string,"description": string,"environment"?: Database["public"]['Enums']["ticket_environment"],"first_responded_at"?: string | null,"id"?: never,"last_attachment_sequence"?: number,"paused_at"?: string | null,"paused_business_minutes"?: number,"paused_minutes"?: number,"priority": Database["public"]['Enums']["ticket_priority"],"project_id": number,"reference": string,"reporter_id"?: string,"resolution_breached_at"?: string | null,"resolution_due_at": string,"resolved_at"?: string | null,"response_breached_at"?: string | null,"response_due_at": string,"status"?: Database["public"]['Enums']["ticket_status"],"steps_to_reproduce"?: string | null,"title": string,"updated_at"?: string
+                    "assignee_id"?: string | null,"at_risk_notified_at"?: string | null,"category"?: Database["public"]['Enums']["ticket_category"],"client_reminded_at"?: string | null,"client_reminded_status"?: Database["public"]['Enums']["ticket_status"] | null,"closed_at"?: string | null,"company_id": number,"created_at"?: string,"description": string,"environment"?: Database["public"]['Enums']["ticket_environment"],"first_responded_at"?: string | null,"id"?: never,"last_attachment_sequence"?: number,"merged_into_id"?: number | null,"paused_at"?: string | null,"paused_business_minutes"?: number,"paused_minutes"?: number,"priority": Database["public"]['Enums']["ticket_priority"],"project_id": number,"reference": string,"reporter_id"?: string,"resolution_breached_at"?: string | null,"resolution_due_at": string,"resolution_type"?: Database["public"]['Enums']["ticket_resolution_type"] | null,"resolved_at"?: string | null,"response_breached_at"?: string | null,"response_due_at": string,"status"?: Database["public"]['Enums']["ticket_status"],"steps_to_reproduce"?: string | null,"title": string,"updated_at"?: string
                   }
                   Update: {
-                    "assignee_id"?: string | null,"at_risk_notified_at"?: string | null,"category"?: Database["public"]['Enums']["ticket_category"],"client_reminded_at"?: string | null,"client_reminded_status"?: Database["public"]['Enums']["ticket_status"] | null,"closed_at"?: string | null,"company_id"?: number,"created_at"?: string,"description"?: string,"environment"?: Database["public"]['Enums']["ticket_environment"],"first_responded_at"?: string | null,"id"?: never,"last_attachment_sequence"?: number,"paused_at"?: string | null,"paused_business_minutes"?: number,"paused_minutes"?: number,"priority"?: Database["public"]['Enums']["ticket_priority"],"project_id"?: number,"reference"?: string,"reporter_id"?: string,"resolution_breached_at"?: string | null,"resolution_due_at"?: string,"resolved_at"?: string | null,"response_breached_at"?: string | null,"response_due_at"?: string,"status"?: Database["public"]['Enums']["ticket_status"],"steps_to_reproduce"?: string | null,"title"?: string,"updated_at"?: string
+                    "assignee_id"?: string | null,"at_risk_notified_at"?: string | null,"category"?: Database["public"]['Enums']["ticket_category"],"client_reminded_at"?: string | null,"client_reminded_status"?: Database["public"]['Enums']["ticket_status"] | null,"closed_at"?: string | null,"company_id"?: number,"created_at"?: string,"description"?: string,"environment"?: Database["public"]['Enums']["ticket_environment"],"first_responded_at"?: string | null,"id"?: never,"last_attachment_sequence"?: number,"merged_into_id"?: number | null,"paused_at"?: string | null,"paused_business_minutes"?: number,"paused_minutes"?: number,"priority"?: Database["public"]['Enums']["ticket_priority"],"project_id"?: number,"reference"?: string,"reporter_id"?: string,"resolution_breached_at"?: string | null,"resolution_due_at"?: string,"resolution_type"?: Database["public"]['Enums']["ticket_resolution_type"] | null,"resolved_at"?: string | null,"response_breached_at"?: string | null,"response_due_at"?: string,"status"?: Database["public"]['Enums']["ticket_status"],"steps_to_reproduce"?: string | null,"title"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -286,6 +358,12 @@ isOneToOne: false
       columns: ["company_id"]
 isOneToOne: false
       referencedRelation: "companies"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "tickets_merged_into_id_fkey"
+      columns: ["merged_into_id"]
+isOneToOne: false
+      referencedRelation: "tickets"
       referencedColumns: ["id"]
     },{
       foreignKeyName: "tickets_project_id_fkey"
@@ -326,8 +404,20 @@ isOneToOne: false
         isOneToOne: false
         isSetofReturn: true
       } },
+"complete_tour":
+{ Args: { "p_tour": string }; Returns: undefined
+                           },
 "finish_email":
 { Args: { "p_error"?: string,"p_id": number }; Returns: undefined
+                           },
+"mark_entries_seen":
+{ Args: { "p_keys": (string)[],"p_ticket_id": number }; Returns: number
+                           },
+"mark_work_logs_read":
+{ Args: { "p_ticket_id": number }; Returns: undefined
+                           },
+"merge_ticket":
+{ Args: { "p_into_id": number,"p_ticket_id": number }; Returns: undefined
                            },
 "resolution_progress":
 { Args: { "t": Omit<Database["public"]['Tables']["tickets"]['Row'], Database["public"]['Tables']["tickets"]['ComputedFields']> }; Returns: number
@@ -340,10 +430,13 @@ isOneToOne: false
                            },
 "sla_state":
 { Args: { "t": Omit<Database["public"]['Tables']["tickets"]['Row'], Database["public"]['Tables']["tickets"]['ComputedFields']> }; Returns: string
+                           },
+"unmerge_ticket":
+{ Args: { "p_ticket_id": number }; Returns: undefined
                            }
           }
           Enums: {
-            "ticket_category": "bug"|"error"|"performance"|"data_issue"|"access"|"other","ticket_environment": "production"|"staging"|"development","ticket_priority": "critical"|"high"|"medium"|"low","ticket_status": "open"|"acknowledged"|"in_progress"|"pending_client"|"resolved"|"closed"|"reopened","user_role": "admin"|"internal"|"client"
+            "ticket_category": "bug"|"error"|"performance"|"data_issue"|"access"|"other","ticket_environment": "production"|"staging"|"development","ticket_priority": "critical"|"high"|"medium"|"low","ticket_resolution_type": "code_change"|"data_fix"|"not_related","ticket_status": "open"|"acknowledged"|"in_progress"|"pending_client"|"resolved"|"closed"|"reopened","user_role": "admin"|"internal"|"client"
           }
           CompositeTypes: {
             [_ in never]: never
@@ -463,7 +556,7 @@ export const Constants = {
           }
         },"public": {
           Enums: {
-            "ticket_category": ["bug", "error", "performance", "data_issue", "access", "other"],"ticket_environment": ["production", "staging", "development"],"ticket_priority": ["critical", "high", "medium", "low"],"ticket_status": ["open", "acknowledged", "in_progress", "pending_client", "resolved", "closed", "reopened"],"user_role": ["admin", "internal", "client"]
+            "ticket_category": ["bug", "error", "performance", "data_issue", "access", "other"],"ticket_environment": ["production", "staging", "development"],"ticket_priority": ["critical", "high", "medium", "low"],"ticket_resolution_type": ["code_change", "data_fix", "not_related"],"ticket_status": ["open", "acknowledged", "in_progress", "pending_client", "resolved", "closed", "reopened"],"user_role": ["admin", "internal", "client"]
           }
         }
 } as const

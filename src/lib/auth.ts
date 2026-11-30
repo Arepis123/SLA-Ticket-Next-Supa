@@ -13,6 +13,12 @@ export type CurrentUser = {
   role: UserRole;
   isClientAdmin: boolean;
   company: { id: number; name: string } | null;
+  /** Text size from Settings -> Appearance. */
+  fontSize: string;
+  /** Email templates this user switched off. */
+  mutedEmails: string[];
+  /** Guided tours finished or skipped, by name. */
+  completedTours: Record<string, string>;
 };
 
 /**
@@ -36,7 +42,7 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser> => {
 
   const { data: profile } = await supabase
     .from("profiles")
-    .select("id, name, email, role, is_client_admin, is_active, company:companies(id, name)")
+    .select("id, name, email, role, is_client_admin, is_active, font_size, muted_emails, completed_tours, company:companies(id, name)")
     .eq("id", userId)
     .single();
 
@@ -51,6 +57,9 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser> => {
     role: profile.role,
     isClientAdmin: profile.is_client_admin,
     company: profile.company,
+    fontSize: profile.font_size,
+    mutedEmails: profile.muted_emails,
+    completedTours: (profile.completed_tours ?? {}) as Record<string, string>,
   };
 });
 

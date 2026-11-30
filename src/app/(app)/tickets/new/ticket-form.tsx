@@ -5,6 +5,7 @@ import { useActionState, useState } from "react";
 import { Clock, Send } from "lucide-react";
 import { FormField, Notice } from "@/components/app-ui";
 import { FileInput } from "@/components/file-input";
+import { GuidedTour, type TourStep } from "@/components/guided-tour";
 import { SubmitButton } from "@/components/submit-button";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -20,18 +21,40 @@ import { createTicket } from "./actions";
 
 type Target = { priority: string; response_minutes: number; resolution_minutes: number };
 
-export function TicketForm({ systems, targets }: { systems: { id: number; name: string }[]; targets: Target[] }) {
+export function TicketForm({
+  systems,
+  targets,
+  tour,
+  sample,
+}: {
+  systems: { id: number; name: string }[];
+  targets: Target[];
+  /** Steps of the guided tour, when it should be shown. */
+  tour?: TourStep[];
+  /** The example report shown in the form during the tour. */
+  sample?: Record<string, string>;
+}) {
   const [state, formAction] = useActionState(createTicket, emptyFormState);
-  const v = state.values;
+  const [touring, setTouring] = useState(Boolean(tour && sample));
+  // During the tour the form shows an example of a helpful report; afterwards it is empty again.
+  const v = touring && sample ? { ...sample, project_id: String(systems[0]?.id ?? "") } : state.values;
   const [priority, setPriority] = useState(v.priority ?? "medium");
   const target = targets.find((row) => row.priority === priority);
 
+  const endTour = () => {
+    setTouring(false);
+    setPriority(state.values.priority ?? "medium");
+  };
+
   return (
-    <form action={formAction} className="flex flex-col gap-6">
+    // A new key when the tour ends remounts the fields, which drops the example.
+    <form key={touring ? "tour" : "form"} action={formAction} className="flex flex-col gap-6">
+      {touring && tour && <GuidedTour tour="report-bug" steps={tour} onEnd={endTour} />}
       {state.message && <Notice tone="error">{state.message}</Notice>}
 
       <Card>
         <CardContent className="flex flex-col gap-6">
+          <div data-tour="ticket-basics" className="flex flex-col gap-6">
           <FormField label="Which system has the problem?" error={state.errors.project_id}>
             {/* With a single system there is nothing to choose, so it is preselected. */}
             <NativeSelect
@@ -60,8 +83,9 @@ export function TicketForm({ systems, targets }: { systems: { id: number; name: 
               aria-invalid={Boolean(state.errors.title)}
             />
           </FormField>
+          </div>
 
-          <div className="grid gap-6 sm:grid-cols-2">
+          <div data-tour="ticket-type" className="grid gap-6 sm:grid-cols-2">
             <FormField label="Type of issue" error={state.errors.category}>
               <NativeSelect name="category" defaultValue={v.category ?? "bug"} className="w-full">
                 {Object.entries(CATEGORY_LABELS).map(([value, label]) => (
@@ -82,7 +106,7 @@ export function TicketForm({ systems, targets }: { systems: { id: number; name: 
             </FormField>
           </div>
 
-          <FieldSet>
+          <FieldSet data-tour="ticket-severity">
             <FieldLegend variant="label">How severe is it?</FieldLegend>
             {/* Radio "cards": the whole box is the label, so clicking anywhere picks it. */}
             <RadioGroup name="priority" value={priority} onValueChange={setPriority} className="grid gap-3 sm:grid-cols-2">
@@ -109,7 +133,7 @@ export function TicketForm({ systems, targets }: { systems: { id: number; name: 
         </CardContent>
       </Card>
 
-      <Card>
+      <Card data-tour="ticket-details">
         <CardContent className="flex flex-col gap-6">
           <FormField
             label="What happened?"
@@ -127,7 +151,7 @@ export function TicketForm({ systems, targets }: { systems: { id: number; name: 
         </CardContent>
       </Card>
 
-      <div className="flex items-center justify-end gap-3">
+      <div data-tour="ticket-submit" className="flex items-center justify-end gap-3">
         <Button variant="ghost" asChild>
           <Link href="/tickets">Cancel</Link>
         </Button>

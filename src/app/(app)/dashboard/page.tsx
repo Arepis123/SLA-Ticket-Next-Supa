@@ -15,6 +15,8 @@ import {
 } from "lucide-react";
 import { BarList, Callout, ColorBadge, Notice, PageHeader, SectionHeading, StatCard } from "@/components/app-ui";
 import { PriorityBadge, SlaBadge, StatusBadge } from "@/components/ticket-badges";
+import { GuidedTour } from "@/components/guided-tour";
+import { heatmapStart, TicketHeatmap } from "@/components/ticket-heatmap";
 import { TrendChart } from "@/components/trend-chart";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -22,6 +24,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { getCurrentUser, isStaff, type CurrentUser } from "@/lib/auth";
 import { slaHint } from "@/lib/sla";
 import { createClient } from "@/lib/supabase/server";
+import { dashboardTour, shouldShowTour } from "@/lib/tours";
 import { PRIORITIES, PRIORITY_COLORS, timeAgo, UNRESOLVED_STATUSES } from "@/lib/tickets";
 
 export const metadata: Metadata = { title: "Dashboard" };
@@ -43,18 +46,23 @@ function perDay(timestamps: string[], days: number) {
   });
 }
 
+/** When the heatmap starts, as a timestamp to filter created_at by (Malaysian midnight). */
+const heatmapFrom = () => `${heatmapStart()}T00:00:00+08:00`;
+
 /** "93%" of tickets resolved in the last 30 days met their deadline, or "—" when none were. */
 function compliance(met: number | null, resolved: number | null) {
   return resolved ? `${Math.round(((met ?? 0) / resolved) * 100)}%` : "—";
 }
 
 export default async function DashboardPage({ searchParams }: PageProps<"/dashboard">) {
-  const { password } = await searchParams;
+  const { password, tour } = await searchParams;
   const user = await getCurrentUser();
   const supabase = await createClient();
+  const showTour = await shouldShowTour("dashboard", tour);
 
   return (
     <>
+      {showTour && <GuidedTour tour="dashboard" steps={dashboardTour(user)} />}
       {password === "updated" && <Notice>Your password has been saved.</Notice>}
       {isStaff(user) ? <StaffDashboard supabase={supabase} /> : <ClientDashboard supabase={supabase} user={user} />}
     </>
@@ -66,15 +74,16 @@ async function StaffDashboard({ supabase }: { supabase: Supabase }) {
   const count = () => supabase.from("tickets").select("id", { count: "exact", head: true });
   const since30 = daysAgo(30);
 
-  const [unresolved, unassigned, breached, atRisk, pendingClient, resolved30, met30, { data: attention }, { data: open }, { data: recent }] =
+  const [unresolved, unassigned, breached, atRisk, pendingClient, resolved30, met30, { data: attention }, { data: open }, { data: recent }, { data: opened }] =
     await Promise.all([
       count().in("status", UNRESOLVED_STATUSES),
       count().in("status", UNRESOLVED_STATUSES).is("assignee_id", null),
       count().in("status", UNRESOLVED_STATUSES).eq("sla_state", "breached"),
       count().in("status", UNRESOLVED_STATUSES).eq("sla_state", "at_risk"),
       count().eq("status", "pending_client"),
-      count().gte("resolved_at", since30),
-      count().gte("resolved_at", since30).eq("sla_state", "met"),
+      // Merged duplicates are left out, so one issue counts once.
+      count().gte("resolved_at", since30).is("merged_into_id", null),
+      count().gte("resolved_at", since30).is("merged_into_id", null).eq("sla_state", "met"),
       // Open tickets closest to (or furthest past) their deadline.
       supabase
         .from("tickets")
@@ -88,6 +97,7 @@ async function StaffDashboard({ supabase }: { supabase: Supabase }) {
         .limit(8),
       supabase.from("tickets").select("priority, project:projects(id, name)").in("status", UNRESOLVED_STATUSES),
       supabase.from("tickets").select("created_at").gte("created_at", daysAgo(14)),
+      supabase.from("tickets").select("created_at").gte("created_at", heatmapFrom()),
     ]);
 
   const byPriority = PRIORITIES.map((priority) => ({
@@ -250,6 +260,8 @@ async function StaffDashboard({ supabase }: { supabase: Supabase }) {
           <TrendChart data={trend} valueLabel="Tickets opened" />
         </CardContent>
       </Card>
+
+      <TicketHeatmap createdAt={opened?.map((ticket) => ticket.created_at) ?? []} />
     </>
   );
 }
@@ -259,17 +271,19 @@ async function ClientDashboard({ supabase, user }: { supabase: Supabase; user: C
   const count = () => supabase.from("tickets").select("id", { count: "exact", head: true });
   const since30 = daysAgo(30);
 
-  const [unresolved, pendingClient, awaitingConfirmation, resolved30, met30, { data: recent }] = await Promise.all([
+  const [unresolved, pendingClient, awaitingConfirmation, resolved30, met30, { data: recent }, { data: opened }] = await Promise.all([
     count().in("status", UNRESOLVED_STATUSES),
     count().eq("status", "pending_client"),
     count().eq("status", "resolved"),
-    count().gte("resolved_at", since30),
-    count().gte("resolved_at", since30).eq("sla_state", "met"),
+    count().gte("resolved_at", since30).is("merged_into_id", null),
+    count().gte("resolved_at", since30).is("merged_into_id", null).eq("sla_state", "met"),
     supabase
       .from("tickets")
       .select("reference, title, status, priority, updated_at, sla_state, project:projects(name)")
       .order("updated_at", { ascending: false })
       .limit(5),
+    // Client admins see the whole company's heatmap; RLS limits it to their company.
+    user.isClientAdmin ? supabase.from("tickets").select("created_at").gte("created_at", heatmapFrom()) : Promise.resolve({ data: null }),
   ]);
 
   const waiting = pendingClient.count ?? 0;
@@ -281,7 +295,7 @@ async function ClientDashboard({ supabase, user }: { supabase: Supabase; user: C
         title={`Welcome, ${user.name}`}
         description={user.company?.name}
         actions={
-          <Button asChild>
+          <Button asChild data-tour="report-bug">
             <Link href="/tickets/new">
               <Bug data-icon="inline-start" /> Report a bug
             </Link>
@@ -289,6 +303,7 @@ async function ClientDashboard({ supabase, user }: { supabase: Supabase; user: C
         }
       />
 
+      <div data-tour="notices" className="flex flex-col gap-4 empty:hidden">
       {waiting > 0 && (
         <Callout color="orange" icon={MessageCircleMore} title={waiting === 1 ? "1 ticket is waiting for your reply" : `${waiting} tickets are waiting for your reply`}>
           Our team needs more information to continue. <Link href="/tickets?status=pending_client">View tickets</Link>
@@ -300,15 +315,16 @@ async function ClientDashboard({ supabase, user }: { supabase: Supabase; user: C
           Please confirm the fix or reopen the ticket. <Link href="/tickets?status=resolved">Review</Link>
         </Callout>
       )}
+      </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div data-tour="stats" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard label="Open tickets" value={unresolved.count ?? 0} icon={Inbox} color="sky" href="/tickets?status=unresolved" />
         <StatCard label="Waiting for your reply" value={waiting} icon={MessageCircleMore} color="orange" href="/tickets?status=pending_client" />
         <StatCard label="Fixed in last 30 days" value={resolved30.count ?? 0} icon={CircleCheck} color="green" />
         <StatCard label="Resolved within SLA" value={compliance(met30.count, resolved30.count)} icon={ShieldCheck} />
       </div>
 
-      <Card>
+      <Card data-tour="recent-tickets">
         <CardHeader>
           <CardTitle>Recent tickets</CardTitle>
           <CardAction>
@@ -364,6 +380,8 @@ async function ClientDashboard({ supabase, user }: { supabase: Supabase; user: C
           )}
         </CardContent>
       </Card>
+
+      {opened && <TicketHeatmap createdAt={opened.map((ticket) => ticket.created_at)} />}
     </>
   );
 }

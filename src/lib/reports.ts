@@ -85,6 +85,8 @@ export async function loadReportTickets(supabase: Supabase, filters: ReportFilte
       .select(COLUMNS)
       .gte("created_at", malaysianMidnight(filters.start))
       .lt("created_at", malaysianMidnight(addDays(filters.end, 1)))
+      // Merged duplicates are left out, so one issue counts once (as in Laravel).
+      .is("merged_into_id", null)
       .order("created_at")
       .order("id")
       .range(from, from + pageSize - 1);

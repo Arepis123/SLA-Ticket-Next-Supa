@@ -4,11 +4,13 @@ import { TriangleAlert } from "lucide-react";
 import { Callout, PageHeader } from "@/components/app-ui";
 import { getCurrentUser } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
+import { reportBugTour, SAMPLE_BUG_REPORT, shouldShowTour } from "@/lib/tours";
 import { TicketForm } from "./ticket-form";
 
 export const metadata: Metadata = { title: "Report a bug" };
 
-export default async function NewTicketPage() {
+export default async function NewTicketPage({ searchParams }: PageProps<"/tickets/new">) {
+  const { tour } = await searchParams;
   const user = await getCurrentUser();
 
   // Only clients report bugs; staff work on them.
@@ -35,7 +37,11 @@ export default async function NewTicketPage() {
         description="Tell us what went wrong. The more detail you give, the faster we can fix it."
       />
       {systems?.length ? (
-        <TicketForm systems={systems} targets={targets ?? []} />
+        <TicketForm
+          systems={systems}
+          targets={targets ?? []}
+          {...((await shouldShowTour("report-bug", tour)) && { tour: reportBugTour(), sample: SAMPLE_BUG_REPORT })}
+        />
       ) : (
         <Callout color="amber" icon={TriangleAlert} title="No systems available">
           There are no active systems linked to your account yet. Please contact the administrator.

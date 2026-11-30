@@ -124,6 +124,25 @@ User text going into `.or()` / `.ilike()` filters must go through
   timeline, first-response time, SLA due dates) are triggers in SQL. Do not
   move them into Server Actions.
 
+## Ticket workflow rules (`20261130000001`–`03`)
+
+- **Fix type**: staff moving a ticket to Resolved (`code_change`/`data_fix`)
+  or Closed (any, unless it already has one) must set `resolution_type`;
+  `before_ticket_update()` enforces it. `needsResolutionType()` in
+  `src/lib/tickets.ts` mirrors the rule only for the form.
+- **Merging** goes through `merge_ticket()` / `unmerge_ticket()` (RPC);
+  `merged_into_id` is not writable by users. A merged ticket is frozen for
+  staff, and its reporter can see and follows the original
+  (`private.reported_duplicate_of()`, `private.client_watchers()`). Leave
+  merged duplicates out of compliance figures and reports
+  (`.is("merged_into_id", null)`).
+- Client-visible timeline types live in `private.client_visible_activity()`;
+  add new activity types there if clients should see them.
+- Seen tracking and work-log read markers are written only through
+  `mark_entries_seen()` / `mark_work_logs_read()`, which check visibility.
+- Muted emails are dropped in `private.queue_email()`, so every email,
+  trigger or job, respects `profiles.muted_emails` (template names).
+
 ## SLA clock
 
 - Deadlines and state are computed **in Postgres** (`20261021000007_sla.sql`):

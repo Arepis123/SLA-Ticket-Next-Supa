@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useTheme } from "next-themes";
 import {
+  BookOpen,
   Building2,
   ChartColumn,
   ChevronsUpDown,
@@ -16,6 +17,7 @@ import {
   LogOut,
   Monitor,
   Moon,
+  Settings,
   Sun,
   SunMoon,
   Ticket,
@@ -61,7 +63,8 @@ export type SidebarUser = {
   isClientAdmin: boolean;
 };
 
-type NavItem = { href: string; label: string; icon: LucideIcon; exact?: boolean };
+/** `tour`: the data-tour name a guided tour can point at. */
+type NavItem = { href: string; label: string; icon: LucideIcon; exact?: boolean; tour?: string };
 
 /**
  * The left-hand navigation, like the Laravel <flux:sidebar>: "Support" for
@@ -78,8 +81,10 @@ export function AppSidebar({ user }: { user: SidebarUser }) {
       href: "/tickets",
       label: user.isClientAdmin ? "Company Tickets" : user.role === "client" ? "My Tickets" : "Tickets",
       icon: Ticket,
+      tour: "nav-tickets",
     },
     ...(user.role === "client" ? [{ href: "/tickets/new", label: "Report a Bug", icon: CirclePlus, exact: true }] : []),
+    { href: "/manual", label: "User Manual", icon: BookOpen, tour: "nav-manual" },
   ];
 
   const administration: NavItem[] = [
@@ -105,7 +110,7 @@ export function AppSidebar({ user }: { user: SidebarUser }) {
               </SidebarMenuButton>
             </SidebarMenuItem>
           </SidebarMenu>
-          <SidebarTrigger className="hidden md:inline-flex group-data-[collapsible=icon]:mx-auto" />
+          <SidebarTrigger data-tour="nav-toggle" className="hidden md:inline-flex group-data-[collapsible=icon]:mx-auto" />
         </div>
       </SidebarHeader>
 
@@ -118,7 +123,7 @@ export function AppSidebar({ user }: { user: SidebarUser }) {
         <SidebarMenu>
           <SidebarMenuItem>
             <UserMenu user={user} side="right">
-              <SidebarMenuButton size="lg" className="data-[state=open]:bg-sidebar-accent">
+              <SidebarMenuButton size="lg" data-tour="user-menu" className="data-[state=open]:bg-sidebar-accent">
                 <UserAvatar name={user.name} />
                 <span className="truncate font-medium">{user.name}</span>
                 <ChevronsUpDown className="ml-auto" />
@@ -150,7 +155,7 @@ function NavGroup({ label, items }: { label: string; items: NavItem[] }) {
         {items.map((item) => (
           <SidebarMenuItem key={item.href}>
             <SidebarMenuButton asChild isActive={isActive(item)} tooltip={item.label}>
-              <Link href={item.href} onClick={() => isMobile && setOpenMobile(false)}>
+              <Link href={item.href} data-tour={item.tour} onClick={() => isMobile && setOpenMobile(false)}>
                 <item.icon />
                 <span>{item.label}</span>
               </Link>
@@ -193,6 +198,12 @@ export function UserMenu({
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
+          <DropdownMenuItem asChild>
+            <Link href="/settings">
+              <Settings />
+              Settings
+            </Link>
+          </DropdownMenuItem>
           <DropdownMenuItem asChild>
             <Link href="/reset-password">
               <KeyRound />
@@ -241,9 +252,9 @@ export function UserMenu({
 export function MobileHeader({ user }: { user: SidebarUser }) {
   return (
     <header className="flex h-14 items-center justify-between gap-2 border-b px-4 md:hidden">
-      <SidebarTrigger />
+      <SidebarTrigger data-tour="nav-toggle" />
       <UserMenu user={user}>
-        <button type="button" className="flex items-center gap-1 rounded-lg p-1 hover:bg-muted" aria-label="Account menu">
+        <button type="button" data-tour="user-menu-mobile" className="flex items-center gap-1 rounded-lg p-1 hover:bg-muted" aria-label="Account menu">
           <UserAvatar name={user.name} />
         </button>
       </UserMenu>

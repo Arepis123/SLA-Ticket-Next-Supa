@@ -7,8 +7,9 @@ import { getCurrentUser, isStaff } from "@/lib/auth";
 import { formValues, invalid, requiredText, succeeded, type FormState } from "@/lib/forms";
 import { cleanHtml, htmlToText } from "@/lib/sanitize";
 import { createAdminClient } from "@/lib/supabase/admin";
+import type { Database } from "@/lib/database.types";
 import { createClient } from "@/lib/supabase/server";
-import { STAFF_STATUSES, type TicketPriority, type TicketStatus } from "@/lib/tickets";
+import { CATEGORY_LABELS, needsResolutionType, PRIORITIES, RESOLUTION_TYPES, resolutionTypesFor, STAFF_STATUSES } from "@/lib/tickets";
 
 /*
  * Every action receives the ticket id and reference bound in by the page, e.g.
@@ -20,7 +21,19 @@ import { STAFF_STATUSES, type TicketPriority, type TicketStatus } from "@/lib/ti
  * reply or status shows up in the same response.
  */
 
+type TicketUpdate = Database["public"]["Tables"]["tickets"]["Update"];
+type ResolutionType = Database["public"]["Enums"]["ticket_resolution_type"];
+
 const refresh = (reference: string) => revalidatePath(`/tickets/${reference}`);
+
+/** An optional select: "" or missing becomes undefined. */
+const optionalChoice = <T extends readonly [string, ...string[]]>(values: T) =>
+  z
+    .enum(values)
+    .optional()
+    .or(z.literal("").transform(() => undefined));
+
+const RESOLUTION_VALUES = RESOLUTION_TYPES.map((type) => type.value) as [string, ...string[]];
 
 const commentSchema = z.object({
   body: requiredText(10000, "message"),
@@ -28,11 +41,34 @@ const commentSchema = z.object({
     .string()
     .optional()
     .transform((value) => value === "on"),
-  set_status: z
-    .enum(STAFF_STATUSES)
-    .optional()
-    .or(z.literal("").transform(() => undefined)),
+  set_status: optionalChoice(STAFF_STATUSES),
+  resolution_type: optionalChoice(RESOLUTION_VALUES),
 });
+
+const FIX_TYPE_REQUIRED = "Choose how this ticket was dealt with.";
+
+/**
+ * The fix type to save with a status change, or an error when staff left it
+ * out (or picked "Not related" for a resolve). The database checks the same
+ * rule; this gives the form a message next to the field.
+ */
+async function fixTypeFor(
+  ticketId: number,
+  status: (typeof STAFF_STATUSES)[number] | undefined,
+  chosen: string | undefined,
+): Promise<{ value: ResolutionType | undefined } | { error: string }> {
+  if (!status) return { value: undefined };
+
+  const supabase = await createClient();
+  const { data: ticket } = await supabase.from("tickets").select("status, resolution_type").eq("id", ticketId).single();
+
+  if (!ticket || !needsResolutionType(status, ticket)) {
+    return { value: undefined };
+  }
+
+  const allowed = resolutionTypesFor(status).find((type) => type.value === chosen);
+  return allowed ? { value: allowed.value } : { error: FIX_TYPE_REQUIRED };
+}
 
 export async function addComment(ticketId: number, reference: string, _previous: FormState, formData: FormData): Promise<FormState> {
   const user = await getCurrentUser();
@@ -43,6 +79,13 @@ export async function addComment(ticketId: number, reference: string, _previous:
 
   if (!parsed.success) {
     return invalid(parsed.error, values);
+  }
+
+  const setStatus = staff ? parsed.data.set_status : undefined;
+  const fixType = await fixTypeFor(ticketId, setStatus, parsed.data.resolution_type);
+
+  if ("error" in fixType) {
+    return { errors: { resolution_type: [fixType.error] }, values };
   }
 
   const files = await checkFiles(filesFrom(formData));
@@ -67,8 +110,17 @@ export async function addComment(ticketId: number, reference: string, _previous:
   const failed = await storeFiles(supabase, { ticketId, commentId: comment.id }, files.files);
 
   // Staff can reply and change the status in one go ("Reply and resolve").
-  if (staff && parsed.data.set_status) {
-    await supabase.from("tickets").update({ status: parsed.data.set_status }).eq("id", ticketId);
+  if (setStatus) {
+    const { error: statusError } = await supabase
+      .from("tickets")
+      .update(fixType.value ? { status: setStatus, resolution_type: fixType.value } : { status: setStatus })
+      .eq("id", ticketId);
+
+    if (statusError) {
+      refresh(reference);
+      // The reply is saved, so the form is cleared (savedAt) even though the status failed.
+      return { errors: {}, values: {}, savedAt: Date.now(), message: `Reply sent, but the status was not changed: ${statusError.message}` };
+    }
   }
 
   refresh(reference);
@@ -111,14 +163,19 @@ const manageSchema = z.object({
   // "reopened" is accepted only so that saving a reopened ticket's priority
   // or assignee does not fail; the panel never offers it as a new status.
   status: z.enum([...STAFF_STATUSES, "reopened"]),
-  priority: z.enum(["critical", "high", "medium", "low"]),
+  priority: z.enum(PRIORITIES.map((option) => option.value) as [string, ...string[]]),
   assignee_id: z
     .string()
     .optional()
     .transform((value) => value || null),
+  // Corrections for when the client filed it under the wrong system or type.
+  // The database only accepts an active system of the same client.
+  project_id: z.coerce.number().int().positive(),
+  category: z.enum(Object.keys(CATEGORY_LABELS) as [string, ...string[]]),
+  resolution_type: optionalChoice(RESOLUTION_VALUES),
 });
 
-/** The staff panel: status, priority and assignee, saved together. */
+/** The staff panel: status, fix type, priority, assignee, system and type, saved together. */
 export async function updateTicket(ticketId: number, reference: string, _previous: FormState, formData: FormData): Promise<FormState> {
   const user = await getCurrentUser();
 
@@ -126,21 +183,32 @@ export async function updateTicket(ticketId: number, reference: string, _previou
     return { errors: {}, values: {}, message: "Only staff can change tickets." };
   }
 
-  const parsed = manageSchema.safeParse(formValues(formData));
+  const values = formValues(formData);
+  const parsed = manageSchema.safeParse(values);
 
   if (!parsed.success) {
-    return invalid(parsed.error, {});
+    return invalid(parsed.error, values);
+  }
+
+  const { resolution_type: chosenFix, ...changes } = parsed.data;
+  const fixType = changes.status === "reopened" ? { value: undefined } : await fixTypeFor(ticketId, changes.status, chosenFix);
+
+  if ("error" in fixType) {
+    return { errors: { resolution_type: [fixType.error] }, values };
   }
 
   const supabase = await createClient();
   const { error } = await supabase
     .from("tickets")
-    .update(parsed.data as { status: TicketStatus; priority: TicketPriority; assignee_id: string | null })
+    .update({
+      ...(changes as Pick<TicketUpdate, "status" | "priority" | "assignee_id" | "project_id" | "category">),
+      ...(fixType.value ? { resolution_type: fixType.value } : {}),
+    })
     .eq("id", ticketId);
 
   if (error) {
-    // The trigger rejects assigning to someone who is not active staff.
-    return { errors: {}, values: {}, message: error.message };
+    // The trigger's messages (inactive assignee, merged ticket, wrong system) are written for people.
+    return { errors: {}, values, message: error.message };
   }
 
   refresh(reference);
@@ -223,4 +291,66 @@ export async function reopenTicket(ticketId: number, reference: string, _previou
 
   refresh(reference);
   return succeeded("Ticket reopened. Our team has been notified.");
+}
+
+// ---------------------------------------------------------------------------
+// Merging duplicates
+// ---------------------------------------------------------------------------
+
+/** Fold this ticket into the one it duplicates. merge_ticket() checks the caller and every rule. */
+export async function mergeTicket(ticketId: number, reference: string, _previous: FormState, formData: FormData): Promise<FormState> {
+  const user = await getCurrentUser();
+
+  if (!isStaff(user)) {
+    return { errors: {}, values: {}, message: "Only staff can merge tickets." };
+  }
+
+  const values = formValues(formData);
+  const parsed = z.object({ into: z.coerce.number({ error: "Pick the ticket this one duplicates." }).int().positive("Pick the ticket this one duplicates.") }).safeParse(values);
+
+  if (!parsed.success) {
+    return invalid(parsed.error, values);
+  }
+
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("merge_ticket", { p_ticket_id: ticketId, p_into_id: parsed.data.into });
+
+  if (error) {
+    return { errors: { into: [error.message] }, values };
+  }
+
+  refresh(reference);
+  return succeeded("Merged. Updates now happen on the other ticket.");
+}
+
+/** Undo a merge: the ticket reopens and its SLA clock resumes. */
+export async function unmergeTicket(ticketId: number, reference: string) {
+  const user = await getCurrentUser();
+
+  if (isStaff(user)) {
+    const supabase = await createClient();
+    await supabase.rpc("unmerge_ticket", { p_ticket_id: ticketId });
+    refresh(reference);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Seen tracking
+// ---------------------------------------------------------------------------
+
+/**
+ * The page reports entries that sat on screen long enough to count as seen,
+ * as keys like "work_log-12". mark_entries_seen() keeps only entries of this
+ * ticket the user may see and did not write. No revalidate: nothing on the
+ * user's own page changes.
+ */
+export async function markEntriesSeen(ticketId: number, keys: string[]) {
+  if (!Array.isArray(keys) || !keys.length) return;
+
+  const clean = keys.filter((key): key is string => typeof key === "string" && /^(comment|activity|work_log)-\d{1,18}$/.test(key)).slice(0, 200);
+
+  if (clean.length) {
+    const supabase = await createClient();
+    await supabase.rpc("mark_entries_seen", { p_ticket_id: ticketId, p_keys: clean });
+  }
 }

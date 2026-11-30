@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { AppSidebar, MobileHeader } from "@/components/app-sidebar";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { getCurrentUser } from "@/lib/auth";
+import { fontScale } from "@/lib/preferences";
 
 /**
  * Layout for every logged-in page. "(app)" is a route group: the brackets
@@ -17,8 +18,14 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
 
   const sidebarUser = { name: user.name, email: user.email, role: user.role, isClientAdmin: user.isClientAdmin };
 
+  const scale = fontScale(user.fontSize);
+
   return (
     <SidebarProvider defaultOpen={sidebarOpen}>
+      {/* Text size from Settings -> Appearance. A plain <style> (no href) stays where it is
+          rendered, so React updates or removes it when the setting changes. It arrives with
+          the page's HTML, so there is no flash of the default size. */}
+      {scale !== "100%" && <style>{`html { font-size: ${scale}; }`}</style>}
       <AppSidebar user={sidebarUser} />
       {/* min-w-0 lets wide tables scroll inside their card instead of widening the page. */}
       <SidebarInset className="min-w-0">

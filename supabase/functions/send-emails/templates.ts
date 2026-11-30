@@ -120,8 +120,10 @@ function ticketEmail(
   lines: string[],
   quote?: unknown,
   button = "View ticket",
+  // Where the button leads; the ticket itself unless an email points elsewhere.
+  reference: unknown = data.reference,
 ): Rendered {
-  const url = `${appUrl}/tickets/${data.reference}`;
+  const url = `${appUrl}/tickets/${reference}`;
   const summary = `${PRIORITY[String(data.priority)] ?? data.priority} · ${STATUS_LABELS[String(data.status)] ?? data.status}`;
 
   return {
@@ -151,8 +153,13 @@ function ticketAssigned(data: Record<string, unknown>, appUrl: string): Rendered
   ]);
 }
 
+const FIX_TYPES: Record<string, string> = { code_change: "Code change", data_fix: "Data fix", not_related: "Not related" };
+
 function statusChanged(data: Record<string, unknown>, appUrl: string): Rendered {
-  const lines = [`${data.actor ?? "The team"} changed the status from ${STATUS_LABELS[String(data.from)]} to ${STATUS_LABELS[String(data.to)]}.`];
+  const fix = FIX_TYPES[String(data.resolution_type)];
+  const lines = [
+    `${data.actor ?? "The team"} changed the status from ${STATUS_LABELS[String(data.from)]} to ${STATUS_LABELS[String(data.to)]}${fix && ["resolved", "closed"].includes(String(data.to)) ? ` (${fix})` : ""}.`,
+  ];
 
   // The extra nudge only makes sense to the client.
   if (data.for_client && data.to === "resolved") lines.push("Please check the fix, then confirm or reopen the ticket.");
@@ -168,6 +175,24 @@ function newComment(data: Record<string, unknown>, appUrl: string): Rendered {
 
 function newWorkLog(data: Record<string, unknown>, appUrl: string): Rendered {
   return ticketEmail(data, appUrl, "New work log entry on your ticket", [`${data.author} logged:`], data.excerpt);
+}
+
+// Laravel's TicketMerged: the reporter of a duplicate follows the other ticket now.
+function ticketMerged(data: Record<string, unknown>, appUrl: string): Rendered {
+  const into = String(data.into_reference);
+  // The button leads to the ticket that carries the work, not the closed duplicate.
+  return ticketEmail(
+    data,
+    appUrl,
+    "Ticket merged",
+    [
+      `Your report describes the same issue as ${into} (${data.into_title}), so we have merged it there to work on it in one place.`,
+      `You will receive updates on ${into} from now on.`,
+    ],
+    undefined,
+    `Follow ${into}`,
+    into,
+  );
 }
 
 export function render(email: OutboxEmail, appUrl: string): Rendered {
@@ -186,6 +211,8 @@ export function render(email: OutboxEmail, appUrl: string): Rendered {
       return newComment(email.data, appUrl);
     case "new_work_log":
       return newWorkLog(email.data, appUrl);
+    case "ticket_merged":
+      return ticketMerged(email.data, appUrl);
     default:
       throw new Error(`Unknown email template "${email.template}"`);
   }

@@ -11,6 +11,7 @@ export type TicketStatus = Enums["ticket_status"];
 export type TicketPriority = Enums["ticket_priority"];
 export type TicketCategory = Enums["ticket_category"];
 export type TicketEnvironment = Enums["ticket_environment"];
+export type ResolutionType = Enums["ticket_resolution_type"];
 
 export const STATUS_LABELS: Record<TicketStatus, string> = {
   open: "Open",
@@ -70,19 +71,62 @@ export const ENVIRONMENT_LABELS: Record<TicketEnvironment, string> = {
   development: "Development",
 };
 
+/** How a resolved or closed ticket was dealt with (Laravel's ResolutionType). */
+export const RESOLUTION_TYPES: { value: ResolutionType; label: string; description: string }[] = [
+  { value: "code_change", label: "Code change", description: "The fix changed application code and needs a deployment." },
+  { value: "data_fix", label: "Data fix", description: "Only data in the database was corrected; no code was changed." },
+  {
+    value: "not_related",
+    label: "Not related",
+    description: "Closed without a fix: out of scope, not a system issue, or no work was needed.",
+  },
+];
+
+export const RESOLUTION_LABELS = Object.fromEntries(RESOLUTION_TYPES.map((t) => [t.value, t.label])) as Record<ResolutionType, string>;
+
+/** Fix types offered when moving a ticket to `status`. "Not related" only fits closing: resolving means something was fixed. */
+export function resolutionTypesFor(status: TicketStatus) {
+  return status === "closed" ? RESOLUTION_TYPES : RESOLUTION_TYPES.filter((type) => type.value !== "not_related");
+}
+
+/**
+ * Whether staff must say how the ticket was dealt with before moving it to
+ * `status`. Closing a ticket that was already resolved keeps its fix type.
+ * The database enforces the same rule (before_ticket_update()).
+ */
+export function needsResolutionType(status: TicketStatus, current: { status: TicketStatus; resolution_type: ResolutionType | null }) {
+  if (status === current.status) return false;
+  return status === "resolved" || (status === "closed" && current.resolution_type === null);
+}
+
 /** What a timeline entry says after the person's name, e.g. "changed status from Open to Resolved". */
 export function describeActivity(type: string, properties: unknown): string {
   const props = (properties ?? {}) as Record<string, string | null>;
   const status = (value: string | null) => STATUS_LABELS[value as TicketStatus] ?? value ?? "—";
   const priority = (value: string | null) => PRIORITY_LABELS[value as TicketPriority] ?? value ?? "—";
+  const category = (value: string | null) => CATEGORY_LABELS[value as TicketCategory] ?? value ?? "—";
 
   switch (type) {
     case "created":
       return "opened this ticket";
     case "status_changed":
-      return `changed status from ${status(props.from)} to ${status(props.to)}`;
+      return props.resolution_type
+        ? `changed status from ${status(props.from)} to ${status(props.to)} (${RESOLUTION_LABELS[props.resolution_type as ResolutionType] ?? "—"})`
+        : `changed status from ${status(props.from)} to ${status(props.to)}`;
     case "priority_changed":
       return `changed priority from ${priority(props.from)} to ${priority(props.to)}`;
+    case "project_changed":
+      return `moved this ticket from system ${props.from_name ?? "—"} to ${props.to_name ?? "—"}`;
+    case "category_changed":
+      return `changed type from ${category(props.from)} to ${category(props.to)}`;
+    case "merged_into":
+      return `merged this ticket into ${props.reference ?? "—"}`;
+    case "merged_from":
+      return `merged ${props.reference ?? "—"} into this ticket`;
+    case "unmerged":
+      return `unmerged this ticket from ${props.reference ?? "—"}`;
+    case "duplicate_removed":
+      return `unmerged ${props.reference ?? "—"} from this ticket`;
     case "assigned":
       return props.to ? `assigned this ticket to ${props.to}` : "unassigned this ticket";
     case "auto_closed":

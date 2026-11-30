@@ -2,15 +2,21 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
+  ArrowRight,
   ArrowRightLeft,
   Bell,
   CircleDot,
   CircleX,
+  Eye,
   Flag,
   Hand,
+  LayoutGrid,
   Lock,
+  Merge,
   MessageCircleMore,
   PlusCircle,
+  Split,
+  Tag,
   Trash2,
   TriangleAlert,
   UserRound,
@@ -24,15 +30,21 @@ import { SlaPanel } from "@/components/sla-panel";
 import { ConfirmButton, SubmitButton } from "@/components/submit-button";
 import { PriorityBadge, SlaBadge, StatusBadge } from "@/components/ticket-badges";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { getCurrentUser, isStaff } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import { cleanHtml } from "@/lib/sanitize";
+import type { Database } from "@/lib/database.types";
 import { createClient } from "@/lib/supabase/server";
-import { CATEGORY_LABELS, describeActivity, ENVIRONMENT_LABELS, formatDateTime, timeAgo } from "@/lib/tickets";
-import { assignToMe, deleteComment, deleteWorkLog } from "./actions";
-import { ManageForm, ReplyForm, ResolutionPanel, WorkLogForm } from "./ticket-forms";
+import { CATEGORY_LABELS, describeActivity, ENVIRONMENT_LABELS, formatDateTime, RESOLUTION_LABELS, timeAgo } from "@/lib/tickets";
+import { assignToMe, deleteComment, deleteWorkLog, unmergeTicket } from "./actions";
+import { ManageForm, MergeForm, ReplyForm, ResolutionPanel, SeenTracker, WorkLogForm } from "./ticket-forms";
+
+type EntryType = "comment" | "activity" | "work_log";
+type EntryView = { entry_type: string; entry_id: number; user_id: string; seen_at: string; ticket_status: Database["public"]["Enums"]["ticket_status"]; viewer: { name: string } | null };
 
 export async function generateMetadata({ params }: PageProps<"/tickets/[reference]">): Promise<Metadata> {
   const { reference } = await params;
@@ -46,6 +58,12 @@ const ACTIVITY_ICONS: Record<string, LucideIcon> = {
   priority_changed: Flag,
   assigned: UserRound,
   auto_closed: Lock,
+  project_changed: LayoutGrid,
+  category_changed: Tag,
+  merged_into: Merge,
+  merged_from: Merge,
+  unmerged: Split,
+  duplicate_removed: Split,
   response_breached: CircleX,
   resolution_breached: CircleX,
   at_risk: TriangleAlert,
@@ -80,7 +98,24 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/t
 
   // Everything else about the ticket, fetched in parallel. RLS hides internal
   // notes and staff-only timeline entries from clients by itself.
-  const [{ data: comments }, { data: activities }, { data: workLogs }, { data: staffList }, { data: attachments }, { data: policy }, { count: officeDays }] = await Promise.all([
+  const admin = user.role === "admin";
+  const merged = ticket.merged_into_id !== null;
+
+  const [
+    { data: comments },
+    { data: activities },
+    { data: workLogs },
+    { data: staffList },
+    { data: attachments },
+    { data: policy },
+    { count: officeDays },
+    { data: views },
+    { data: workLogRead },
+    { data: duplicates },
+    { data: mergeCandidates },
+    { data: systems },
+    { data: mergedInto },
+  ] = await Promise.all([
     supabase
       .from("ticket_comments")
       .select("id, body, is_internal, created_at, user_id, author:profiles(name, role)")
@@ -88,9 +123,10 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/t
       .order("created_at"),
     supabase
       .from("ticket_activities")
-      .select("id, type, properties, created_at, actor:profiles(name)")
+      .select("id, type, properties, created_at, user_id, actor:profiles(name)")
       .eq("ticket_id", ticket.id)
-      .order("created_at"),
+      .order("created_at")
+      .order("id"),
     supabase
       .from("ticket_work_logs")
       .select("id, body, created_at, user_id, author:profiles(name)")
@@ -107,6 +143,37 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/t
       .order("sequence"),
     supabase.from("sla_policies").select("response_minutes, resolution_minutes, business_hours").eq("priority", ticket.priority).single(),
     supabase.from("business_hours").select("weekday", { count: "exact", head: true }),
+    // Who saw which entry. RLS returns only this user's own rows, or everyone's for admins.
+    supabase
+      .from("ticket_entry_views")
+      .select("entry_type, entry_id, user_id, seen_at, ticket_status, viewer:profiles(name)")
+      .eq("ticket_id", ticket.id)
+      .order("seen_at"),
+    supabase.from("ticket_work_log_reads").select("last_read_at").eq("ticket_id", ticket.id).eq("user_id", user.id).maybeSingle(),
+    // Duplicate reports merged into this ticket.
+    staff
+      ? supabase.from("tickets").select("reference, title, reporter:profiles!tickets_reporter_id_fkey(name)").eq("merged_into_id", ticket.id).order("created_at")
+      : Promise.resolve({ data: [] }),
+    // Tickets this one could be merged into: same client, not closed, not merged themselves.
+    staff && !merged
+      ? supabase
+          .from("tickets")
+          .select("id, reference, title")
+          .eq("company_id", ticket.company_id)
+          .neq("id", ticket.id)
+          .is("merged_into_id", null)
+          .neq("status", "closed")
+          .order("created_at", { ascending: false })
+          .limit(200)
+      : Promise.resolve({ data: [] }),
+    // Systems the ticket can be moved to: the client's active ones, plus the current one.
+    staff
+      ? supabase.from("projects").select("id, name").eq("company_id", ticket.company_id).or(`is_active.eq.true,id.eq.${ticket.project_id}`).order("name")
+      : Promise.resolve({ data: [] }),
+    // The ticket a duplicate was merged into. Its reporter may see it (RLS).
+    merged
+      ? supabase.from("tickets").select("reference, title").eq("id", ticket.merged_into_id!).maybeSingle()
+      : Promise.resolve({ data: null }),
   ]);
 
   // Group the files by what they belong to.
@@ -123,6 +190,29 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/t
   const showWorkLog = tab === "work-log";
   const ref = { ticketId: ticket.id, reference: ticket.reference };
   const ticketFiles = filesOf((a) => !a.comment_id && !a.work_log_id);
+
+  // Work log entries by someone else since this user last opened the tab.
+  // Opening the tab marks them read; the count shown is from before that.
+  const lastRead = workLogRead?.last_read_at;
+  const unreadWorkLogs = (workLogs ?? []).filter((entry) => entry.user_id !== user.id && (!lastRead || entry.created_at > lastRead)).length;
+  if (showWorkLog && unreadWorkLogs) {
+    await supabase.rpc("mark_work_logs_read", { p_ticket_id: ticket.id });
+  }
+
+  // Seen tracking: entries this user has not been recorded as seeing (their
+  // own are skipped, and nothing is tracked on a closed ticket), and for
+  // admins, who saw each entry.
+  const seenKey = (type: EntryType, id: number) => `${type}-${id}`;
+  const viewsByEntry = new Map<string, EntryView[]>();
+  const seenByMe = new Set<string>();
+  for (const view of (views ?? []) as EntryView[]) {
+    const key = `${view.entry_type}-${view.entry_id}`;
+    if (view.user_id === user.id) seenByMe.add(key);
+    if (view.user_id !== user.id || admin) viewsByEntry.set(key, [...(viewsByEntry.get(key) ?? []), view]);
+  }
+  const seenMarker = (type: EntryType, id: number, authorId: string | null) =>
+    ticket.status === "closed" || authorId === user.id || seenByMe.has(seenKey(type, id)) ? undefined : seenKey(type, id);
+  const seenBy = (type: EntryType, id: number) => (admin ? <SeenBy views={(viewsByEntry.get(seenKey(type, id)) ?? []).filter((view) => view.user_id !== user.id)} /> : null);
 
   return (
     <>
@@ -151,6 +241,7 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/t
         }
         actions={
           staff &&
+          !merged &&
           ticket.assignee_id !== user.id && (
             <form action={assignToMe.bind(null, ticket.id, ticket.reference)}>
               <SubmitButton variant="outline" pendingText="Assigning…">
@@ -160,6 +251,37 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/t
           )
         }
       />
+
+      {mergedInto && (
+        <Callout
+          icon={Merge}
+          title={`Merged into ${mergedInto.reference}`}
+          actions={
+            <>
+              <Button size="sm" asChild>
+                <Link href={`/tickets/${mergedInto.reference}`}>
+                  Open original <ArrowRight data-icon="inline-end" />
+                </Link>
+              </Button>
+              {staff && (
+                <form action={unmergeTicket.bind(null, ticket.id, ticket.reference)}>
+                  <ConfirmButton
+                    variant="ghost"
+                    size="sm"
+                    title="Unmerge this ticket?"
+                    message="It will reopen and its SLA clock will resume."
+                    confirmText="Unmerge"
+                  >
+                    <Split data-icon="inline-start" /> Unmerge
+                  </ConfirmButton>
+                </form>
+              )}
+            </>
+          }
+        >
+          This report describes the same issue as “{mergedInto.title}”, so the work continues there. Updates on that ticket are sent to you too.
+        </Callout>
+      )}
 
       {!staff && ticket.status === "resolved" && <ResolutionPanel {...ref} />}
 
@@ -213,17 +335,28 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/t
             </TabLink>
             <TabLink href={`/tickets/${ticket.reference}?tab=work-log`} active={showWorkLog}>
               Work Log
-              {workLogs?.length ? <ColorBadge color="green">{workLogs.length}</ColorBadge> : null}
+              {/* New entries since this user last looked; otherwise the total. */}
+              {unreadWorkLogs && !showWorkLog ? (
+                <ColorBadge color="red">{unreadWorkLogs} new</ColorBadge>
+              ) : workLogs?.length ? (
+                <ColorBadge color="green">{workLogs.length}</ColorBadge>
+              ) : null}
             </TabLink>
           </nav>
 
+          <SeenTracker ticketId={ticket.id}>
           {showWorkLog ? (
             <section className="flex flex-col gap-6">
               {workLogs?.length ? (
                 <ol>
                   {workLogs.map((entry) => (
-                    <TimelineItem key={entry.id} indicator={<UserAvatar name={entry.author?.name} size="sm" color="violet" className="rounded-full after:rounded-full *:rounded-full" />}>
+                    <TimelineItem
+                      key={entry.id}
+                      seen={seenMarker("work_log", entry.id, entry.user_id)}
+                      indicator={<UserAvatar name={entry.author?.name} size="sm" color="violet" className="rounded-full after:rounded-full *:rounded-full" />}
+                    >
                       <EntryHeader name={entry.author?.name} at={entry.created_at}>
+                        {seenBy("work_log", entry.id)}
                         {staff && entry.user_id === user.id && (
                           <form action={deleteWorkLog.bind(null, entry.id, ticket.reference)} className="ml-auto">
                             <DeleteButton title="Delete entry?" message="This work log entry and its attachments will be permanently deleted." />
@@ -246,7 +379,7 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/t
                 <p className="text-sm text-muted-foreground">No work log entries yet.</p>
               )}
 
-              {staff && <WorkLogForm {...ref} />}
+              {staff && !merged && <WorkLogForm {...ref} />}
             </section>
           ) : (
             <section className="flex flex-col gap-6">
@@ -255,6 +388,7 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/t
                   item.kind === "activity" ? (
                     <TimelineItem
                       key={`a${item.activity.id}`}
+                      seen={seenMarker("activity", item.activity.id, item.activity.user_id)}
                       indicator={<ActivityIcon type={item.activity.type} />}
                       compact
                     >
@@ -262,11 +396,13 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/t
                         <span className="font-medium">{item.activity.actor?.name ?? "System"}</span>
                         <span className="text-muted-foreground">{describeActivity(item.activity.type, item.activity.properties)}</span>
                         <When at={item.activity.created_at} prefix="· " />
+                        {seenBy("activity", item.activity.id)}
                       </div>
                     </TimelineItem>
                   ) : (
                     <TimelineItem
                       key={`c${item.comment.id}`}
+                      seen={seenMarker("comment", item.comment.id, item.comment.user_id)}
                       indicator={
                         <UserAvatar
                           name={item.comment.author?.name}
@@ -277,6 +413,7 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/t
                       }
                     >
                       <EntryHeader name={item.comment.author?.name} at={item.comment.created_at}>
+                        {seenBy("comment", item.comment.id)}
                         {item.comment.author?.role !== "client" && (
                           <ColorBadge color="sky" icon={Wrench}>
                             Support team
@@ -323,10 +460,11 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/t
                   if the problem comes back.
                 </Callout>
               ) : !staff && ticket.status === "resolved" ? null : (
-                <ReplyForm {...ref} staff={staff} />
+                <ReplyForm {...ref} staff={staff} merged={merged} current={{ status: ticket.status, resolution_type: ticket.resolution_type }} />
               )}
             </section>
           )}
+          </SeenTracker>
         </div>
 
         {/* Sidebar */}
@@ -337,13 +475,52 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/t
             <Card>
               <CardContent className="flex flex-col gap-4">
                 <SectionHeading>Manage</SectionHeading>
-                <ManageForm
-                  {...ref}
-                  status={ticket.status}
-                  priority={ticket.priority}
-                  assigneeId={ticket.assignee_id}
-                  staffList={staffList ?? []}
-                />
+                {mergedInto ? (
+                  <p className="text-sm text-muted-foreground">
+                    Status, priority, assignee, system and type are managed on {mergedInto.reference} while this ticket is merged.
+                  </p>
+                ) : (
+                  <ManageForm
+                    {...ref}
+                    status={ticket.status}
+                    resolutionType={ticket.resolution_type}
+                    priority={ticket.priority}
+                    assigneeId={ticket.assignee_id}
+                    projectId={ticket.project_id}
+                    category={ticket.category}
+                    staffList={staffList ?? []}
+                    systems={systems ?? []}
+                  />
+                )}
+              </CardContent>
+            </Card>
+          )}
+
+          {staff && !merged && (
+            <Card>
+              <CardContent className="flex flex-col gap-4">
+                <SectionHeading>Duplicate?</SectionHeading>
+                <MergeForm {...ref} candidates={mergeCandidates ?? []} />
+              </CardContent>
+            </Card>
+          )}
+
+          {staff && duplicates && duplicates.length > 0 && (
+            <Card>
+              <CardContent className="flex flex-col gap-3">
+                <SectionHeading className="flex items-center gap-2">
+                  Merged duplicates <Badge variant="secondary">{duplicates.length}</Badge>
+                </SectionHeading>
+                {duplicates.map((duplicate) => (
+                  <div key={duplicate.reference} className="min-w-0">
+                    <Link href={`/tickets/${duplicate.reference}`} className="font-mono text-sm hover:underline">
+                      {duplicate.reference}
+                    </Link>
+                    <p className="truncate text-sm text-muted-foreground">
+                      {duplicate.title} · {duplicate.reporter?.name}
+                    </p>
+                  </div>
+                ))}
               </CardContent>
             </Card>
           )}
@@ -358,6 +535,7 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/t
                 <DetailRow label="Environment">{ENVIRONMENT_LABELS[ticket.environment]}</DetailRow>
                 <DetailRow label="Reporter">{ticket.reporter?.name}</DetailRow>
                 <DetailRow label="Assignee">{ticket.assignee?.name ?? "Unassigned"}</DetailRow>
+                {ticket.resolution_type && <DetailRow label="Fix type">{RESOLUTION_LABELS[ticket.resolution_type]}</DetailRow>}
                 <DetailRow label="Opened">{formatDateTime(ticket.created_at)}</DetailRow>
                 <DetailRow label="Last update">{timeAgo(ticket.updated_at)}</DetailRow>
                 {ticket.closed_at && <DetailRow label="Closed">{formatDateTime(ticket.closed_at)}</DetailRow>}
@@ -371,9 +549,10 @@ export default async function TicketPage({ params, searchParams }: PageProps<"/t
 }
 
 /** One <flux:timeline.item>: an indicator on a vertical line, content beside it. */
-function TimelineItem({ indicator, compact = false, children }: { indicator: ReactNode; compact?: boolean; children: ReactNode }) {
+function TimelineItem({ indicator, compact = false, seen, children }: { indicator: ReactNode; compact?: boolean; seen?: string; children: ReactNode }) {
   return (
-    <li className="relative flex gap-3 pb-6 last:pb-0">
+    // data-seen: SeenTracker watches this entry until it has been on screen long enough.
+    <li data-seen={seen} className="relative flex gap-3 pb-6 last:pb-0">
       {/* The connecting line, hidden after the last entry. */}
       <span className="absolute top-7 bottom-1 left-3 w-px bg-border [li:last-child>&]:hidden" aria-hidden />
       <div className={cn("relative flex w-6 shrink-0 justify-center", compact && "pt-0.5")}>{indicator}</div>
@@ -420,6 +599,44 @@ function When({ at, prefix = "" }: { at: string; prefix?: string }) {
       </TooltipTrigger>
       <TooltipContent>{formatDateTime(at)}</TooltipContent>
     </Tooltip>
+  );
+}
+
+/** Admins: who has had this entry on screen, first time, with the ticket status then. */
+function SeenBy({ views }: { views: EntryView[] }) {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
+          variant="ghost"
+          size="xs"
+          className="h-5 px-1.5 text-muted-foreground"
+          aria-label={`Seen by ${views.length} ${views.length === 1 ? "person" : "people"}`}
+        >
+          <Eye data-icon="inline-start" />
+          {views.length}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="flex w-72 flex-col gap-3">
+        <div>
+          <p className="text-sm font-medium">Seen by</p>
+          <p className="text-sm text-muted-foreground">First time on screen, with the ticket status then.</p>
+        </div>
+        {views.length ? (
+          views.map((view) => (
+            <div key={view.user_id} className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium">{view.viewer?.name ?? "Unknown"}</p>
+                <p className="text-sm text-muted-foreground">{formatDateTime(view.seen_at)}</p>
+              </div>
+              <StatusBadge status={view.ticket_status} />
+            </div>
+          ))
+        ) : (
+          <p className="text-sm text-muted-foreground">Nobody else has seen this yet.</p>
+        )}
+      </PopoverContent>
+    </Popover>
   );
 }
 
