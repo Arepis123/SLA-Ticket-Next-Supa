@@ -30,6 +30,7 @@ npx supabase migration new <name>
 ```
 
 Seed logins (password `password`): `admin@example.test`, `staff@example.test`,
+`nurul@example.test` (staff),
 `aisyah@acme.test` (client admin), `farid@acme.test` (client),
 `daniel@borneo.test` (other company). Studio: http://127.0.0.1:54323.
 Mailpit (all local email): http://127.0.0.1:54324.
@@ -117,6 +118,11 @@ User text going into `.or()` / `.ilike()` filters must go through
   filename order). **Never edit a migration that has been pushed**; add a new
   one. Then `npx supabase db reset` and `npm run db:types`, and commit the
   regenerated `src/lib/database.types.ts` with the migration.
+- The cloud project does not auto-grant new `public` tables to the API roles
+  (local Supabase does). Every new table needs explicit `grant`s to
+  `authenticated` and `service_role` in its migration, like
+  `20261201000001_explicit_table_grants.sql`; without them it works locally
+  but fails with "permission denied" in production.
 - Use the generated `Database` types for every client and query. Do not
   hand-write row types or cast with `any`.
 - Comment migrations the way the existing ones are: what the step does and why.
