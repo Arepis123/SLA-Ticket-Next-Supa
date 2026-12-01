@@ -11,7 +11,9 @@ answer them, and every ticket runs against a first-response and resolution
 deadline. It is a rebuild of a Laravel 13 + Livewire app in **Next.js 16 (App
 Router, React 19, TypeScript)** and **Supabase** (Postgres, Auth, Storage, Edge
 Functions, pg_cron), styled with Tailwind CSS 4 and shadcn/ui. It is meant to
-deploy on Vercel + Supabase cloud.
+deploy on Vercel + Supabase cloud. `vercel.json` pins the functions to `bom1`
+(Mumbai), next to the Supabase project (`ap-south-1`); keep them in the same
+region or every query crosses the world.
 
 Roles: `admin`, `internal` (staff) and `client`. A client belongs to one
 company; a client with `is_client_admin` sees all of that company's tickets,
